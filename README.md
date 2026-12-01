@@ -25,6 +25,24 @@ Then you can run:
 AWS_PROFILE=foo assumer <some_command> [arg1 arg2...]
 ```
 
+### Assume an IAM role with MFA
+
+Add `mfa_serial` to the role profile alongside `role_arn` and `source_profile`.
+For a role profile named `foo` in `~/.aws/config`:
+
+```ini
+[profile foo]
+region = ap-northeast-1
+source_profile = my-profile
+role_arn = arn:aws:iam::999999999999:role/MyRole
+mfa_serial = arn:aws:iam::111111111111:mfa/my-user
+```
+
+Run `AWS_PROFILE=foo assumer <some_command>` from an interactive terminal.
+Enter the six-digit MFA code when prompted. The code is hidden as you type.
+You can also run `assumer` without a command to print the credential exports
+to stdout. The MFA prompt appears on stderr in both cases.
+
 ## Assume roles and execute commands via AWS SSO
 
 The `~/.aws/config` file should look like this:
@@ -46,3 +64,7 @@ Then you can run:
 AWS_PROIFILE=account1 assumer <some_command> [arg1 arg2...]
 ```
 Execute `<command>` with the `role-to-be-assumed` role.
+
+## Build Debian packages
+
+The Debian packaging command (`go run ./pack/debpack`) requires `dpkg-deb` on `PATH`.
