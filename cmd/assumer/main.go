@@ -9,11 +9,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/kelseyhightower/envconfig"
+	"golang.org/x/term"
 )
 
 const (
@@ -80,14 +84,12 @@ func main() {
 	}
 	profile := getProfileEnv()
 	if len(profile) > 0 {
-		cfg, err := config.LoadDefaultConfig(
-			context.TODO(),
-			config.WithSharedConfigProfile(profile),
-		)
+		ctx := context.Background()
+		cfg, err := loadProfileConfig(ctx, profile, promptMFACode)
 		if err != nil {
 			log.Fatal(err)
 		}
-		cred, err := cfg.Credentials.Retrieve(context.TODO())
+		cred, err := cfg.Credentials.Retrieve(ctx)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -104,6 +106,50 @@ func main() {
 	cmd.Stderr = os.Stderr
 	cmd.Run()
 	os.Exit(cmd.ProcessState.ExitCode())
+}
+
+func loadProfileConfig(ctx context.Context, profile string, tokenProvider func() (string, error)) (aws.Config, error) {
+	return config.LoadDefaultConfig(ctx,
+		config.WithSharedConfigProfile(profile),
+		config.WithAssumeRoleCredentialOptions(func(options *stscreds.AssumeRoleOptions) {
+			options.TokenProvider = tokenProvider
+		}),
+	)
+}
+
+func promptMFACode() (string, error) {
+	device := "/dev/tty"
+	if runtime.GOOS == "windows" {
+		device = "CONIN$"
+	}
+	// Read from the terminal so redirected stdin remains available to the wrapped command.
+	terminal, err := os.Open(device)
+	if err != nil {
+		return "", fmt.Errorf("MFA requires an interactive terminal: %w", err)
+	}
+	defer terminal.Close()
+
+	fd := int(terminal.Fd())
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		return "", fmt.Errorf("prepare MFA terminal: %w", err)
+	}
+	defer term.Restore(fd, state)
+
+	console := struct {
+		io.Reader
+		io.Writer
+	}{terminal, os.Stderr}
+	input, err := term.NewTerminal(console, "").ReadPassword("Enter MFA code: ")
+	if err != nil {
+		fmt.Fprint(os.Stderr, "\r\n")
+		return "", fmt.Errorf("read MFA code: %w", err)
+	}
+	code := strings.TrimSpace(input)
+	if len(code) != 6 || strings.IndexFunc(code, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+		return "", fmt.Errorf("MFA code must be six digits")
+	}
+	return code, nil
 }
 
 // see: https://github.com/boto/botocore/blob/2f0fa46380a59d606a70d76636d6d001772d8444/botocore/session.py#L82
